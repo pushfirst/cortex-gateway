@@ -1,0 +1,52 @@
+[gateway]
+name = "cortex-gateway"
+environment = "local"
+host = "127.0.0.1"
+port = 8080
+
+[auth]
+mode = "static_token"
+allow_anonymous = false
+
+[[auth.static_tokens]]
+token = "replace-me"
+subject_id = "demo-user"
+tenant_id = "demo-tenant"
+user_id = "demo-user"
+organization_id = "demo-org"
+roles = ["developer"]
+
+[tenancy]
+default_tenant_id = "demo-tenant"
+require_tenant = true
+
+[rate_limit]
+enabled = true
+requests_per_minute = 120
+burst = 20
+
+[admission]
+max_body_bytes = 1048576
+max_prompt_chars = 32000
+allowed_targets = ["mcp", "bench"]
+
+[secrets]
+cipher = "local_envelope"
+public_key_path = "./config/public.pem"
+private_key_path = "./config/private.pem"
+
+[audit]
+enabled = true
+sink = "memory"
+
+[[targets]]
+name = "mcp"
+kind = "mcp"
+url = "http://127.0.0.1:8001/mcp"
+enabled = true
+
+[[targets]]
+name = "bench"
+kind = "bench"
+url = "http://127.0.0.1:8090"
+enabled = false
