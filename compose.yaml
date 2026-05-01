@@ -1,0 +1,306 @@
+services:
+  vault:
+    image: docker.io/hashicorp/vault:1.21
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:-cortex-local-root}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
+    command: ["vault", "server", "-dev", "-dev-root-token-id=${VAULT_TOKEN:-cortex-local-root}", "-dev-listen-address=0.0.0.0:8200"]
+    cap_add:
+      - IPC_LOCK
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${VAULT_HOST_PORT:-18200}:8200"
+
+  vault-seed:
+    image: docker.io/hashicorp/vault:1.21
+    env_file:
+      - .env
+      - ../../.env
+    environment:
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-cortex-local-root}
+      CORTEX_VAULT_KV_MOUNT: ${CORTEX_VAULT_KV_MOUNT:-secret}
+      CORTEX_VAULT_ENV: ${CORTEX_VAULT_ENV:-local}
+      CORTEX_VAULT_PATH_PREFIX: ${CORTEX_VAULT_PATH_PREFIX:-cortex}
+      CORTEX_GATEWAY_DEFAULT_TENANT_ID: ${CORTEX_GATEWAY_DEFAULT_TENANT_ID:-demo-tenant}
+      CORTEX_GATEWAY_STATIC_TOKENS_JSON: ${CORTEX_GATEWAY_STATIC_TOKENS_JSON:-[{"token":"replace-me","subjectId":"demo-user","tenantId":"demo-tenant","userId":"demo-user","organizationId":"demo-org","roles":["developer"]}]}
+      CORTEX_GATEWAY_MCP_INTERNAL_TOKEN: ${CORTEX_GATEWAY_MCP_INTERNAL_TOKEN:-replace-me}
+    depends_on:
+      vault:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - >-
+        export VAULT_ADDR="http://vault:8200";
+        until vault status >/dev/null 2>&1; do sleep 1; done;
+        vault secrets enable -path="$${CORTEX_VAULT_KV_MOUNT}" -version=2 kv 2>/dev/null || true;
+        vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/internal/mcp" internal_token="$${CORTEX_GATEWAY_MCP_INTERNAL_TOKEN}";
+        vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/internal/gateway" static_token="$$(echo "$${CORTEX_GATEWAY_STATIC_TOKENS_JSON}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')" tenant_id="$${CORTEX_GATEWAY_DEFAULT_TENANT_ID}";
+        if [ -n "$${OPENAI_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/openai" api_key="$${OPENAI_API_KEY}"; fi;
+        if [ -n "$${GOOGLE_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/google" api_key="$${GOOGLE_API_KEY}"; fi;
+        if [ -n "$${ANTHROPIC_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/anthropic" api_key="$${ANTHROPIC_API_KEY}"; fi;
+        if [ -n "$${XAI_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/xai" api_key="$${XAI_API_KEY}"; fi;
+        if [ -n "$${DEEPSEEK_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/deepseek" api_key="$${DEEPSEEK_API_KEY}"; fi;
+        if [ -n "$${GROQ_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/groq" api_key="$${GROQ_API_KEY}"; fi;
+        if [ -n "$${TOGETHER_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/together" api_key="$${TOGETHER_API_KEY}"; fi;
+        if [ -n "$${FIREWORKS_API_KEY}" ]; then vault kv put "$${CORTEX_VAULT_KV_MOUNT}/$${CORTEX_VAULT_PATH_PREFIX}/$${CORTEX_VAULT_ENV}/providers/fireworks" api_key="$${FIREWORKS_API_KEY}"; fi
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: cortex
+      POSTGRES_PASSWORD: cortex-dev-password
+      POSTGRES_DB: cortex_gateway
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cortex -d cortex_gateway"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "15432:5432"
+
+  zookeeper:
+    image: docker.io/confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD-SHELL", "echo ruok | nc localhost 2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: docker.io/confluentinc/cp-kafka:7.5.0
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "cub kafka-ready -b localhost:9092 1 20"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "9092:9092"
+
+  reporting:
+    build:
+      context: ..
+      dockerfile: cortex-storage-and-reporting/Dockerfile
+    environment:
+      NODE_ENV: development
+      APP_NAME: cortex-reporting
+      APP_HOST: 0.0.0.0
+      APP_PORT: 3000
+      DATABASE_URL: postgresql://cortex:cortex-dev-password@postgres:5432/cortex_gateway
+      DATABASE_SSL: "false"
+      DATABASE_POOL_MIN: 2
+      DATABASE_POOL_MAX: 10
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: cortex-reporting
+      KAFKA_GROUP_ID: cortex-reporting
+      REDIS_URL: redis://redis:6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: 0
+      CACHE_TTL_SECONDS: 300
+      CACHE_MAX_SIZE: 1000
+      LOG_LEVEL: debug
+      LOG_FORMAT: json
+      CORTEX_REPORTING_BENCH_URL: http://bench:8091
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - bench-artifacts:/app/cortex-bench/artifacts:ro
+    ports:
+      - "8090:3000"
+
+  bench:
+    build:
+      context: ..
+      dockerfile: cortex-bench/Dockerfile
+    env_file:
+      - .env
+      - ../../.env
+    environment:
+      CORTEX_BENCH_HOST: 0.0.0.0
+      CORTEX_BENCH_PORT: 8091
+      CORTEX_BENCH_POSTGRES_URL: ${CORTEX_BENCH_POSTGRES_URL:-postgresql://cortex:cortex-dev-password@postgres:5432/cortex_gateway}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
+      CORTEX_BENCHMARK_EVENTS_TOPIC: ${CORTEX_BENCHMARK_EVENTS_TOPIC:-cortex-bench-events}
+      CORTEX_TELEMETRY_EVENTS_TOPIC: ${CORTEX_TELEMETRY_EVENTS_TOPIC:-cortex-mcp-telemetry}
+      CORTEX_BENCH_RESULTS_DIR: ${CORTEX_BENCH_RESULTS_DIR:-/app/benchmark-results}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      reporting:
+        condition: service_started
+    volumes:
+      - bench-artifacts:/app/cortex-bench/artifacts
+      - ../../benchmark-results:/app/benchmark-results
+      - ../../config:/app/shared/config:ro
+      - ../../artifacts/benchmarks:/app/shared/benchmarks:ro
+    ports:
+      - "8091:8091"
+    command: ["cortex-bench-server"]
+
+  mcp:
+    build:
+      context: ..
+      dockerfile: cortex-mcp-server/Dockerfile.mcp
+    env_file:
+      - .env
+    environment:
+      CORTEX_MCP_AUTH_MODE: ${CORTEX_MCP_AUTH_MODE:-gateway_internal}
+      CORTEX_MCP_DEFAULT_CONFIG_PATH: ${CORTEX_MCP_DEFAULT_CONFIG_PATH:-/app/runtime/cortex.yaml}
+      CORTEX_MCP_VAULT_ENABLED: ${CORTEX_MCP_VAULT_ENABLED:-true}
+      CORTEX_MCP_VAULT_ADDR: ${CORTEX_MCP_VAULT_ADDR:-http://vault:8200}
+      CORTEX_MCP_VAULT_TOKEN: ${CORTEX_MCP_VAULT_TOKEN:-cortex-local-root}
+      CORTEX_MCP_VAULT_KV_MOUNT: ${CORTEX_MCP_VAULT_KV_MOUNT:-secret}
+      CORTEX_MCP_VAULT_ENV: ${CORTEX_MCP_VAULT_ENV:-local}
+      CORTEX_MCP_VAULT_PATH_PREFIX: ${CORTEX_MCP_VAULT_PATH_PREFIX:-cortex}
+      CORTEX_VAULT_ADDR: ${CORTEX_VAULT_ADDR:-http://vault:8200}
+      CORTEX_VAULT_TOKEN: ${CORTEX_VAULT_TOKEN:-cortex-local-root}
+      CORTEX_VAULT_KV_MOUNT: ${CORTEX_VAULT_KV_MOUNT:-secret}
+      CORTEX_VAULT_ENV: ${CORTEX_VAULT_ENV:-local}
+      CORTEX_VAULT_PATH_PREFIX: ${CORTEX_VAULT_PATH_PREFIX:-cortex}
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-cortex-local-root}
+      CORTEX_MCP_CREDENTIAL_STORE_BACKEND: ${CORTEX_MCP_CREDENTIAL_STORE_BACKEND:-postgres}
+      CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_URL: ${CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_URL:-postgresql://cortex:cortex-dev-password@postgres:5432/cortex_gateway}
+      CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_SCHEMA: ${CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_SCHEMA:-public}
+    depends_on:
+      vault-seed:
+        condition: service_completed_successfully
+    ports:
+      - "8001:8001"
+    volumes:
+      - ../cortex-mcp-server/config/cortex.docker.yaml:/app/runtime/cortex.yaml:ro
+    command: ["uv", "run", "cortex-mcp-server", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8001"]
+
+
+  mcp-api:
+    build:
+      context: ..
+      dockerfile: cortex-mcp-server/Dockerfile.api
+    env_file:
+      - .env
+    environment:
+      CORTEX_MCP_AUTH_MODE: ${CORTEX_MCP_AUTH_MODE:-gateway_internal}
+      CORTEX_MCP_DEFAULT_CONFIG_PATH: ${CORTEX_MCP_DEFAULT_CONFIG_PATH:-/app/runtime/cortex.yaml}
+      CORTEX_MCP_VAULT_ENABLED: ${CORTEX_MCP_VAULT_ENABLED:-true}
+      CORTEX_MCP_VAULT_ADDR: ${CORTEX_MCP_VAULT_ADDR:-http://vault:8200}
+      CORTEX_MCP_VAULT_TOKEN: ${CORTEX_MCP_VAULT_TOKEN:-cortex-local-root}
+      CORTEX_MCP_VAULT_KV_MOUNT: ${CORTEX_MCP_VAULT_KV_MOUNT:-secret}
+      CORTEX_MCP_VAULT_ENV: ${CORTEX_MCP_VAULT_ENV:-local}
+      CORTEX_MCP_VAULT_PATH_PREFIX: ${CORTEX_MCP_VAULT_PATH_PREFIX:-cortex}
+      CORTEX_VAULT_ADDR: ${CORTEX_VAULT_ADDR:-http://vault:8200}
+      CORTEX_VAULT_TOKEN: ${CORTEX_VAULT_TOKEN:-cortex-local-root}
+      CORTEX_VAULT_KV_MOUNT: ${CORTEX_VAULT_KV_MOUNT:-secret}
+      CORTEX_VAULT_ENV: ${CORTEX_VAULT_ENV:-local}
+      CORTEX_VAULT_PATH_PREFIX: ${CORTEX_VAULT_PATH_PREFIX:-cortex}
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-cortex-local-root}
+      CORTEX_MCP_CREDENTIAL_STORE_BACKEND: ${CORTEX_MCP_CREDENTIAL_STORE_BACKEND:-postgres}
+      CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_URL: ${CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_URL:-postgresql://cortex:cortex-dev-password@postgres:5432/cortex_gateway}
+      CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_SCHEMA: ${CORTEX_MCP_CREDENTIAL_STORE_POSTGRES_SCHEMA:-public}
+    depends_on:
+      vault-seed:
+        condition: service_completed_successfully
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../cortex-mcp-server/config/cortex.docker.yaml:/app/runtime/cortex.yaml:ro
+    command: ["uv", "run", "cortex-mcp-server", "--host", "0.0.0.0", "--port", "8000"]
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: cortex-gateway/Dockerfile
+    env_file:
+      - .env
+    environment:
+      CORTEX_GATEWAY_HOST: 0.0.0.0
+      CORTEX_GATEWAY_PORT: 8080
+      CORTEX_GATEWAY_REDIS_ENABLED: ${CORTEX_GATEWAY_REDIS_ENABLED:-true}
+      CORTEX_GATEWAY_REDIS_URL: ${CORTEX_GATEWAY_REDIS_URL:-redis://redis:6379}
+      CORTEX_GATEWAY_DATABASE_BACKEND: ${CORTEX_GATEWAY_DATABASE_BACKEND:-postgres}
+      CORTEX_GATEWAY_POSTGRES_URL: ${CORTEX_GATEWAY_POSTGRES_URL:-postgresql://cortex:cortex-dev-password@postgres:5432/cortex_gateway}
+      CORTEX_GATEWAY_MCP_RUN_URL: ${CORTEX_GATEWAY_MCP_RUN_URL:-http://mcp:8000/run}
+      CORTEX_GATEWAY_MCP_URL: ${CORTEX_GATEWAY_MCP_URL:-http://mcp:8001/mcp}
+      CORTEX_GATEWAY_BENCH_ENABLED: ${CORTEX_GATEWAY_BENCH_ENABLED:-true}
+      CORTEX_GATEWAY_BENCH_URL: ${CORTEX_GATEWAY_BENCH_URL:-http://bench:8091}
+      CORTEX_GATEWAY_REPORTING_ENABLED: ${CORTEX_GATEWAY_REPORTING_ENABLED:-true}
+      CORTEX_GATEWAY_REPORTING_URL: ${CORTEX_GATEWAY_REPORTING_URL:-http://reporting:3000}
+      CORTEX_GATEWAY_VAULT_ENABLED: ${CORTEX_GATEWAY_VAULT_ENABLED:-true}
+      CORTEX_GATEWAY_VAULT_ADDR: ${CORTEX_GATEWAY_VAULT_ADDR:-http://vault:8200}
+      CORTEX_GATEWAY_VAULT_TOKEN: ${CORTEX_GATEWAY_VAULT_TOKEN:-cortex-local-root}
+      CORTEX_GATEWAY_VAULT_KV_MOUNT: ${CORTEX_GATEWAY_VAULT_KV_MOUNT:-secret}
+      CORTEX_GATEWAY_VAULT_ENV: ${CORTEX_GATEWAY_VAULT_ENV:-local}
+      CORTEX_GATEWAY_VAULT_PATH_PREFIX: ${CORTEX_GATEWAY_VAULT_PATH_PREFIX:-cortex}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
+      CORTEX_BENCHMARK_EVENTS_TOPIC: ${CORTEX_BENCHMARK_EVENTS_TOPIC:-cortex-bench-events}
+      CORTEX_TELEMETRY_EVENTS_TOPIC: ${CORTEX_TELEMETRY_EVENTS_TOPIC:-cortex-mcp-telemetry}
+      CORTEX_VAULT_ADDR: ${CORTEX_VAULT_ADDR:-http://vault:8200}
+      CORTEX_VAULT_TOKEN: ${CORTEX_VAULT_TOKEN:-cortex-local-root}
+      CORTEX_VAULT_KV_MOUNT: ${CORTEX_VAULT_KV_MOUNT:-secret}
+      CORTEX_VAULT_ENV: ${CORTEX_VAULT_ENV:-local}
+      CORTEX_VAULT_PATH_PREFIX: ${CORTEX_VAULT_PATH_PREFIX:-cortex}
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-cortex-local-root}
+    depends_on:
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      mcp:
+        condition: service_started
+      bench:
+        condition: service_started
+      vault-seed:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      reporting:
+        condition: service_started
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ../cortex-web
+    environment:
+      NEXT_PUBLIC_CORTEX_WEB_API_BASE_URL: ${NEXT_PUBLIC_CORTEX_WEB_API_BASE_URL:-http://127.0.0.1:8080}
+      CORTEX_WEB_SERVER_API_BASE_URL: ${CORTEX_WEB_SERVER_API_BASE_URL:-http://gateway:8080}
+      NEXT_PUBLIC_CORTEX_WEB_DOCS_BASE_URL: ${NEXT_PUBLIC_CORTEX_WEB_DOCS_BASE_URL:-http://127.0.0.1:8080}
+    depends_on:
+      - gateway
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres-data:
+  bench-artifacts:

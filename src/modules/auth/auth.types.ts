@@ -9,5 +9,5 @@ export interface CallerContext {
 }
 
 export interface AuthProvider {
-  authenticate(input: { headers: Record<string, string | string[] | undefined>; metadata?: Record<string, unknown> }): CallerContext;
+  authenticate(input: { headers: Record<string, string | string[] | undefined>; metadata?: Record<string, unknown> }): Promise<CallerContext>;
 }

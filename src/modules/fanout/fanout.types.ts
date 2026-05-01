@@ -2,6 +2,7 @@ export interface GatewayTarget {
   name: string;
   kind: "mcp" | "bench" | "reporting";
   url: string;
+  runUrl?: string;
   enabled: boolean;
 }
 

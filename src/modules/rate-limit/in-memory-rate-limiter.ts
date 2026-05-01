@@ -9,7 +9,7 @@ export class InMemoryRateLimiter implements RateLimiter {
 
   constructor(private readonly config: ConfigService) {}
 
-  evaluate(input: { caller: CallerContext; target: string }): RateLimitDecision {
+  async evaluate(input: { caller: CallerContext; target: string }): Promise<RateLimitDecision> {
     if (!this.config.get<boolean>("rateLimit.enabled", true)) return { allowed: true };
     const now = Date.now();
     const key = `${input.caller.subjectId}:${input.target}`;

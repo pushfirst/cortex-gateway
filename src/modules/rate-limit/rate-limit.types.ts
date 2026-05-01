@@ -7,5 +7,5 @@ export interface RateLimitDecision {
 }
 
 export interface RateLimiter {
-  evaluate(input: { caller: CallerContext; target: string }): RateLimitDecision;
+  evaluate(input: { caller: CallerContext; target: string }): Promise<RateLimitDecision>;
 }

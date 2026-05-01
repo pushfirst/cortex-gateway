@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { configuration } from "./config/configuration";
 import { DatabaseModule } from "./database/database.module";
+import { RedisModule } from "./infra/redis/redis.module";
+import { VaultModule } from "./infra/vault/vault.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { TenancyModule } from "./modules/tenancy/tenancy.module";
 import { RateLimitModule } from "./modules/rate-limit/rate-limit.module";
@@ -12,6 +14,8 @@ import { AuditModule } from "./modules/audit/audit.module";
 import { FanoutModule } from "./modules/fanout/fanout.module";
 import { HealthModule } from "./modules/health/health.module";
 import { GatewayModule } from "./modules/gateway/gateway.module";
+import { UsageModule } from "./modules/usage/usage.module";
+import { BenchmarkModule } from "./modules/benchmark/benchmark.module";
 
 @Module({
   imports: [
@@ -20,6 +24,8 @@ import { GatewayModule } from "./modules/gateway/gateway.module";
       load: [configuration]
     }),
     DatabaseModule,
+    RedisModule,
+    VaultModule,
     AuthModule,
     TenancyModule,
     RateLimitModule,
@@ -29,7 +35,9 @@ import { GatewayModule } from "./modules/gateway/gateway.module";
     AuditModule,
     FanoutModule,
     HealthModule,
-    GatewayModule
+    UsageModule,
+    GatewayModule,
+    BenchmarkModule
   ]
 })
 export class AppModule {}

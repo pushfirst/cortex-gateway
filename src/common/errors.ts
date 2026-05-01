@@ -4,10 +4,17 @@ export type GatewayErrorCode =
   | "target_not_allowed"
   | "target_unavailable"
   | "rate_limited"
+  | "quota_exceeded"
   | "request_too_large"
   | "prompt_too_large"
+  | "too_many_files"
+  | "attachment_too_large"
+  | "attachments_too_large"
+  | "target_failed"
   | "credential_not_found"
-  | "secret_context_mismatch";
+  | "secret_context_mismatch"
+  | "not_found"
+  | "not_ready";
 
 export class GatewayError extends Error {
   constructor(

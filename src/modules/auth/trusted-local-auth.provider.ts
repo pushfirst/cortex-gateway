@@ -4,7 +4,7 @@ import { AuthProvider, CallerContext } from "./auth.types";
 
 @Injectable()
 export class TrustedLocalAuthProvider implements AuthProvider {
-  authenticate(input: { metadata?: Record<string, unknown> }): CallerContext {
+  async authenticate(input: { metadata?: Record<string, unknown> }): Promise<CallerContext> {
     return {
       subjectId: this.optionalString(input.metadata?.subject_id) ?? "local:trusted",
       authSource: "trusted_local",

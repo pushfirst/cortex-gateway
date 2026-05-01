@@ -51,6 +51,7 @@ export class SqliteService implements OnModuleInit, OnModuleDestroy {
         metadata_json TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+
     `);
   }
 }
